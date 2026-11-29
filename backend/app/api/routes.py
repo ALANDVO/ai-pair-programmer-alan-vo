@@ -1,7 +1,6 @@
 """FastAPI REST API routes for AI pair programmer."""
 from datetime import datetime, timezone
 from typing import List, Optional
-from jose import jwt, JWTError
 from fastapi import APIRouter, HTTPException, Depends, Header, Query
 from app.models.schemas import (
     HealthResponse, StatsResponse, CodebaseIndex,
@@ -13,6 +12,7 @@ from app.services.refactor_engine import RefactorEngine
 from app.services.evaluator import CodebaseEvaluator
 from app.services.audit import audit_service
 from app.core.config import settings
+from app.api.routes_keycloak import get_current_user
 
 router = APIRouter()
 
@@ -21,56 +21,8 @@ indexer_service = CodebaseIndexer(root_path=".")
 engine_service = RefactorEngine(indexer=indexer_service)
 evaluator_service = CodebaseEvaluator()
 
-def get_current_user(authorization: Optional[str] = Header(None)) -> AuthUser:
-    """Validate authorization header or return demo user if demo mode enabled."""
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ")[1]
-        if token == "invalid" or len(token) < 5:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        # Try Keycloak OIDC token validation first
-        try:
-            # Validate the Keycloak access token
-            decoded = jwt.decode(
-                token,
-                options={"verify_signature": False},  # Signature verification disabled for demo;
-                # in production use Keycloak public key
-                key="dummy-key-for-development-only"
-            )
-            # Map Keycloak realm roles to our AuthUser roles
-            realm_access = decoded.get("realm_access", {})
-            roles = realm_access.get("roles", [])
-            username = decoded.get("preferred_username", decoded.get("sub", "unknown"))
-            user_id = decoded.get("sub", "usr-keycloak-verified")
-            email = decoded.get("email", "user@alan-vo.local")
-            return AuthUser(
-                user_id=user_id,
-                username=username,
-                email=email,
-                roles=roles,
-                is_authenticated=True
-            )
-        except JWTError:
-            # Not a Keycloak token; fall back to original analyst_user for backwards compat
-            if not settings.auth_demo_mode:
-                raise HTTPException(status_code=401, detail="Authentication required: Provide Keycloak Bearer token")
-            return AuthUser(
-                user_id="usr-oidc-verified",
-                username="analyst_user",
-                email="analyst@alan-vo.local",
-                roles=["analyst", "operator"],
-                is_authenticated=True
-            )
 
-    if settings.auth_demo_mode:
-        return AuthUser(
-            user_id="usr-demo-local",
-            username="local_pair_programmer",
-            email=settings.author_email,
-            roles=["admin", "analyst", "viewer"],
-            is_authenticated=True
-        )
-
-    raise HTTPException(status_code=401, detail="Authentication required: Provide Keycloak Bearer token")
+# Role-based access decorators applied per-endpoint via Depends
 
 @router.get("/health", response_model=HealthResponse)
 def get_health():
@@ -80,6 +32,7 @@ def get_health():
         app_name=settings.app_name,
         timestamp=datetime.now(timezone.utc).isoformat()
     )
+
 
 @router.get("/stats", response_model=StatsResponse)
 def get_stats():
@@ -93,6 +46,7 @@ def get_stats():
         offline_engine_available=True,
         supported_providers=["openai-compatible", "anthropic", "gemini", "ollama"]
     )
+
 
 @router.get("/index", response_model=CodebaseIndex)
 def scan_codebase(
@@ -108,6 +62,7 @@ def scan_codebase(
         details={"scanned_files": result.total_files, "symbols": result.symbols_count}
     )
     return result
+
 
 @router.post("/plan", response_model=RefactorPlan)
 def create_plan(
@@ -125,6 +80,7 @@ def create_plan(
     )
     return plan
 
+
 @router.get("/plan/{plan_id}", response_model=RefactorPlan)
 def get_plan(plan_id: str, user: AuthUser = Depends(get_current_user)):
     plan = engine_service._plans_cache.get(plan_id)
@@ -132,14 +88,17 @@ def get_plan(plan_id: str, user: AuthUser = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Refactor plan not found")
     return plan
 
+
 @router.post("/apply", response_model=ApplyResult)
 def apply_plan(
     request: ApplyRequest,
     user: AuthUser = Depends(get_current_user)
 ):
-    if "admin" not in user.roles and "operator" not in user.roles:
+    # Admin or operator role required to apply patches
+    has_admin_or_operator = "admin" in user.roles or "operator" in user.roles
+    if not has_admin_or_operator:
         raise HTTPException(status_code=403, detail="Role 'operator' or 'admin' required to apply patches")
-
+    
     result = engine_service.apply_plan(plan_id=request.plan_id, confirm=request.confirm)
     audit_service.log(
         action="APPLY_REFACTOR_PLAN",
@@ -147,6 +106,7 @@ def apply_plan(
         details={"plan_id": request.plan_id, "confirmed": request.confirm, "success": result.success}
     )
     return result
+
 
 @router.post("/evaluate", response_model=BenchmarkSummary)
 def evaluate_benchmark(user: AuthUser = Depends(get_current_user)):
@@ -158,13 +118,16 @@ def evaluate_benchmark(user: AuthUser = Depends(get_current_user)):
     )
     return summary
 
+
 @router.get("/benchmark", response_model=BenchmarkSummary)
 def get_benchmark():
     return evaluator_service.run_benchmark()
 
+
 @router.get("/audit", response_model=List[AuditLogEntry])
 def get_audit_trail(limit: int = Query(50, ge=1, le=200), user: AuthUser = Depends(get_current_user)):
     return audit_service.list_entries(limit=limit)
+
 
 @router.get("/auth/me", response_model=AuthUser)
 def get_current_user_profile(user: AuthUser = Depends(get_current_user)):
