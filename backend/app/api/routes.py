@@ -14,6 +14,15 @@ from app.services.audit import audit_service
 from app.core.config import settings
 from app.api.routes_keycloak import get_current_user
 
+
+def require_analyst_or_admin(user: AuthUser = Depends(get_current_user)):
+    """Dependency injector that requires analyst or admin role."""
+    from fastapi import HTTPException
+    user_roles = user.roles if user.roles else []
+    if not any(r in user_roles for r in ['analyst', 'admin']):
+        raise HTTPException(status_code=403, detail="Analyst or admin role required")
+    return user
+
 router = APIRouter()
 
 # Singletons for services
@@ -109,7 +118,7 @@ def apply_plan(
 
 
 @router.post("/evaluate", response_model=BenchmarkSummary)
-def evaluate_benchmark(user: AuthUser = Depends(get_current_user)):
+def evaluate_benchmark(user: AuthUser = Depends(require_analyst_or_admin)):
     summary = evaluator_service.run_benchmark()
     audit_service.log(
         action="RUN_BENCHMARK_EVALUATION",
