@@ -141,3 +141,33 @@ def get_audit_trail(limit: int = Query(50, ge=1, le=200), user: AuthUser = Depen
 @router.get("/auth/me", response_model=AuthUser)
 def get_current_user_profile(user: AuthUser = Depends(get_current_user)):
     return user
+
+
+@router.get("/auth/me/admin")
+def get_current_user_admin(user = Depends(get_current_user)):
+    """Endpoint requiring admin role."""
+    from fastapi import HTTPException
+    user_roles = user.roles if user.roles else []
+    if "admin" not in user_roles:
+        raise HTTPException(status_code=403, detail="Admin role required")
+    return user
+
+
+@router.get("/auth/me/analyst-or-admin")
+def get_current_user_analyst_or_admin(user = Depends(get_current_user)):
+    """Endpoint requiring analyst or admin role."""
+    from fastapi import HTTPException
+    user_roles = user.roles if user.roles else []
+    if not any(r in user_roles for r in ["analyst", "admin"]):
+        raise HTTPException(status_code=403, detail="Analyst or admin role required")
+    return user
+
+
+@router.get("/auth/me/viewer-or-above")
+def get_current_user_viewer_or_above(user = Depends(get_current_user)):
+    """Endpoint requiring viewer, analyst, or admin role."""
+    from fastapi import HTTPException
+    user_roles = user.roles if user.roles else []
+    if not any(r in user_roles for r in ["viewer", "analyst", "admin"]):
+        raise HTTPException(status_code=403, detail="Viewer, analyst, or admin role required")
+    return user
