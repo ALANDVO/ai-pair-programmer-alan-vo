@@ -6,6 +6,10 @@ Provides:
 - Role-based dependency decorators: admin_required, analyst_or_admin_required, viewer_or_above_required
 """
 from typing import List, Optional
+import secrets
+import re
+import hashlib
+import base64
 from fastapi import HTTPException, Depends, Header
 from jose import jwt, JWTError
 from urllib import request as urllib_request
@@ -68,6 +72,36 @@ def _validate_keycloak_token(token: str) -> dict:
         raise HTTPException(status_code=401, detail=f"Invalid Keycloak token: {str(e)}")
 
 
+
+def _generate_pkce_codes() -> tuple[str, str]:
+    """Generate PKCE code verifier and code challenge per RFC 7636.
+
+    Returns:
+        tuple of (code_verifier, code_challenge) where:
+        - code_verifier: random 32-128 byte string using alphanumeric-characters and "-"."_"~
+        - code_challenge: base64url-encoded SHA-256 hash of the code verifier
+    """
+    code_verifier = secrets.token_urlsafe(32)
+    # Ensure it only contains valid code_verifier characters (alphanumeric, -, ., _, ~)
+    code_verifier = re.sub(r'[^a-zA-Z0-9\-._\~]', '', code_verifier)
+    # Make sure it's at least 32 chars (re-generate if too short after sanitization)
+    while len(code_verifier) < 32:
+        code_verifier = secrets.token_urlsafe(32)
+
+    # Base64url-encode SHA-256 hash
+    code_challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(code_verifier.encode('utf-8')).digest()
+    ).rstrip(b'=').decode('ascii')
+    return code_verifier, code_challenge
+
+
+def get_pkce_codes() -> tuple[str, str]:
+    """Public API to get PKCE codes for OAuth 2.0 authorization flow.
+
+    Returns:
+        tuple of (code_verifier, code_challenge) for use in PKCE flow.
+    """
+    return _generate_pkce_codes()
 def get_current_user(authorization: Optional[str] = Header(None)) -> AuthUser:
     """Validate authorization header with Keycloak OIDC token, return AuthUser.
 
