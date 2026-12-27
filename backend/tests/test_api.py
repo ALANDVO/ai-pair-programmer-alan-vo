@@ -75,6 +75,35 @@ def test_audit_endpoint():
     assert resp.status_code == 200
     assert isinstance(resp.json(), list)
 
+
+
+def test_pkce_code_generation():
+    """Test PKCE code verifier and challenge generation per RFC 7636.
+
+    Verifies that:
+    - Code verifier is 32+ characters with valid alphabet
+    - Code challenge is base64url-encoded SHA-256 hash of verifier
+    - Challenge can be verified against the verifier
+    """
+    from app.api.routes_keycloak import get_pkce_codes
+    import re, base64, hashlib
+
+    verifier, challenge = get_pkce_codes()
+
+    # Verify verifier properties
+    assert isinstance(verifier, str)
+    assert len(verifier) >= 32, f'Verifier too short: {len(verifier)}'
+    assert re.match(r'^[a-zA-Z0-9\-._~]+$', verifier), f'Verifier has invalid chars: {verifier}'
+
+    # Verify challenge properties
+    assert isinstance(challenge, str)
+    assert len(challenge) > 0, 'Challenge is empty'
+
+    # Verify challenge decodes and matches verifier
+    decoded = base64.urlsafe_b64decode(challenge + '==')
+    expected = hashlib.sha256(verifier.encode('utf-8')).digest()
+    assert decoded == expected, 'Challenge does not match verifier'
+
 def test_unauthenticated_rejection_when_demo_disabled():
     orig_demo = settings.auth_demo_mode
     try:
