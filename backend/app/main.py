@@ -3,6 +3,7 @@ import sys
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router as api_router
+from app.api.routes_keycloak import router as keycloak_router
 from app.core.config import settings
 from app.cli import run_cli
 
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
 
     # Mount API routes
     application.include_router(api_router, prefix="/api")
+    application.include_router(keycloak_router, prefix="/auth", tags=["auth"])
 
     @application.get("/")
     def root():
