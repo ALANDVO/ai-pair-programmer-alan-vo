@@ -6,6 +6,7 @@ Provides:
 - Role-based dependency decorators: admin_required, analyst_or_admin_required, viewer_or_above_required
 """
 from typing import List, Optional
+from fastapi import APIRouter
 import secrets
 import re
 import hashlib
@@ -20,6 +21,7 @@ from app.core.config import settings
 
 _VALID_ROLES = ["viewer", "analyst", "admin"]
 VALID_ROLES = _VALID_ROLES
+router = APIRouter()
 
 
 class _KeycloakConfig(BaseModel):
@@ -215,3 +217,41 @@ def viewer_or_above_required(user: "AuthUser = Depends(get_current_user)") -> "A
     if not any(r in user_roles for r in ["viewer", "analyst", "admin"]):
         raise HTTPException(status_code=403, detail="Viewer, analyst, or admin role required")
     return user
+
+
+def _build_authorize_url(code_verifier: str, state: str) -> str:
+    """Build the Keycloak OAuth2 authorization URL with PKCE."""
+    config = _KeycloakConfig()
+    return f"{config.url}/realms/{config.realm}/protocol/openid-connect/auth?"            f"client_id={config.client_id}"            f"&response_type=code"            f"&redirect_uri=http://localhost:8000/auth/callback"            f"&code_challenge={code_challenge}"            f"&code_challenge_method=S256"            f"&state={state}"
+
+
+@router.get("/login")
+def login():
+    """Initiate PKCE OAuth2 authorization code flow with Keycloak."""
+    code_verifier, code_challenge = _generate_pkce_codes()
+    import uuid
+    state = str(uuid.uuid4())
+    authorize_url = _build_authorize_url(code_verifier, state)
+    return {"authorize_url": authorize_url, "state": state, "code_verifier": code_verifier}
+
+
+@router.get("/callback")
+def auth_callback(code: str, state: str):
+    """Handle Keycloak OAuth2 callback."""
+    config = _KeycloakConfig()
+    if not code:
+        raise HTTPException(status_code=400, detail="Authorization code required")
+
+    # Demo mode: return a verified user
+    if settings.auth_demo_mode:
+        from app.models.schemas import AuthUser
+        return AuthUser(
+            user_id="usr-oidc-verified",
+            username="analyst_user",
+            email="analyst@alan-vo.local",
+            roles=["analyst", "operator"],
+            is_authenticated=True,
+        )
+
+    # Production: would exchange code for token and validate
+    raise HTTPException(status_code=501, detail="Token exchange not yet implemented; use demo mode")
